@@ -1,0 +1,92 @@
+name: CI & Wasm64 Test Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web-unit-and-lint:
+    name: Web Lint, Unit Tests & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Lint (oxlint)
+        run: npm --prefix web run lint
+
+      - name: Unit tests (Vitest)
+        run: npm --prefix web test
+
+      - name: Typecheck & Vite build
+        run: npm --prefix web run build
+
+  wasm64-build-and-e2e:
+    name: Build Wasm64/Wasm32 Checkers, Parity & Chromium E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable (wasm32) + nightly (wasm64 build-std)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Sync Arena metadata and 238 runnable tests
+        run: python3 scripts/sync-arena-data.py
+
+      - name: Clone Tier-1 checkers at pinned Arena revisions
+        run: python3 scripts/clone-checkers.py
+
+      - name: Build wasm64 + wasm32 checker binaries
+        run: ./scripts/build-wasm.sh
+
+      - name: Strict Parity Test (wasm64 / Memory64 + Table64 on Node 24)
+        run: node scripts/verify-wasm64.mjs --arch=wasm64 --limit=30 --strict
+
+      - name: Strict Parity Test (wasm32 fallback)
+        run: node scripts/verify-wasm64.mjs --arch=wasm32 --limit=30 --strict
+
+      - name: Build production web bundle
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - name: Verify Cloudflare Pages 25 MiB per-file limit
+        run: |
+          oversized=$(find web/dist -type f -size +25M)
+          if [ -n "$oversized" ]; then
+            echo "Files exceeding Cloudflare Pages 25 MiB limit:"
+            echo "$oversized"
+            exit 1
+          fi
+          echo "All web/dist assets fit within Cloudflare Pages 25 MiB per-file limit."
+
+      - name: Browser E2E Test (Chromium Wasm64)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node scripts/e2e-browser.mjs

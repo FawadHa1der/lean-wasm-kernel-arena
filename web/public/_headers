@@ -1,0 +1,16 @@
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+/wasm/*.wasm
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=86400
+
+/tests/*
+  Content-Type: application/x-ndjson; charset=utf-8
+  Cache-Control: public, max-age=86400
+
+/arena-catalog.json
+  Cache-Control: public, max-age=600

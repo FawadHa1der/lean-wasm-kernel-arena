@@ -120,28 +120,44 @@ export default function App() {
   // Load NDJSON text into editor when opened or test changed
   useEffect(() => {
     if (!showEditor) return;
-    if (customUpload) {
-      if (customUpload.bytes.length <= 2 * 1024 * 1024) {
-        setEditorText(new TextDecoder().decode(customUpload.bytes));
-      } else {
-        setEditorText(`// File too large to edit inline (${formatBytes(customUpload.bytes.length)}).`);
-      }
-      setEditorDirty(false);
-      return;
-    }
-    if (selectedTest?.runnable && selectedTest.url) {
-      if (selectedTest.size > 2 * 1024 * 1024) {
-        setEditorText(`// ${selectedTest.name} is ${selectedTest.sizeStr} (> 2 MiB); inline editing disabled to keep UI fast.`);
-        setEditorDirty(false);
+    let cancelled = false;
+    const load = async () => {
+      if (customUpload) {
+        const text =
+          customUpload.bytes.length <= 2 * 1024 * 1024
+            ? new TextDecoder().decode(customUpload.bytes)
+            : `// File too large to edit inline (${formatBytes(customUpload.bytes.length)}).`;
+        if (!cancelled) {
+          setEditorText(text);
+          setEditorDirty(false);
+        }
         return;
       }
-      fetchTestBytes(selectedTest.url)
-        .then((bytes) => {
-          setEditorText(new TextDecoder().decode(bytes));
-          setEditorDirty(false);
-        })
-        .catch(() => setEditorText('// Failed to load NDJSON text.'));
-    }
+      if (selectedTest?.runnable && selectedTest.url) {
+        if (selectedTest.size > 2 * 1024 * 1024) {
+          if (!cancelled) {
+            setEditorText(
+              `// ${selectedTest.name} is ${selectedTest.sizeStr} (> 2 MiB); inline editing disabled to keep UI fast.`,
+            );
+            setEditorDirty(false);
+          }
+          return;
+        }
+        try {
+          const bytes = await fetchTestBytes(selectedTest.url);
+          if (!cancelled) {
+            setEditorText(new TextDecoder().decode(bytes));
+            setEditorDirty(false);
+          }
+        } catch {
+          if (!cancelled) setEditorText('// Failed to load NDJSON text.');
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, [showEditor, selectedTest, customUpload]);
 
   const filteredTests = useMemo(() => {
