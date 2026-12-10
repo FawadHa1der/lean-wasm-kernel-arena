@@ -1,0 +1,88 @@
+name: Build, Test & Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly Monday sync against latest arena.lean-lang.org results
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build Wasm64/Wasm32 Site & Run Full Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable (wasm32) + nightly (wasm64 build-std)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Sync Arena metadata and 238 runnable tests
+        run: python3 scripts/sync-arena-data.py
+
+      - name: Clone Tier-1 checkers at pinned Arena revisions
+        run: python3 scripts/clone-checkers.py
+
+      - name: Build wasm64 + wasm32 checker binaries
+        run: ./scripts/build-wasm.sh
+
+      - name: Strict Parity Test (wasm64 / Memory64 + Table64 on Node 24)
+        run: node scripts/verify-wasm64.mjs --arch=wasm64 --limit=30 --strict
+
+      - name: Strict Parity Test (wasm32 fallback)
+        run: node scripts/verify-wasm64.mjs --arch=wasm32 --limit=30 --strict
+
+      - name: Install, lint, unit test, and build web app
+        run: |
+          npm --prefix web ci
+          npm --prefix web run lint
+          npm --prefix web test
+          npm --prefix web run build
+
+      - name: Browser E2E Test (Chromium Wasm64)
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node scripts/e2e-browser.mjs
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build-and-test
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

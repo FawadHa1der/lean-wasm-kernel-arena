@@ -1,9 +1,8 @@
 name: CI & Wasm64 Test Pipeline
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -74,16 +73,6 @@ jobs:
         run: |
           npm --prefix web ci
           npm --prefix web run build
-
-      - name: Verify Cloudflare Pages 25 MiB per-file limit
-        run: |
-          oversized=$(find web/dist -type f -size +25M)
-          if [ -n "$oversized" ]; then
-            echo "Files exceeding Cloudflare Pages 25 MiB limit:"
-            echo "$oversized"
-            exit 1
-          fi
-          echo "All web/dist assets fit within Cloudflare Pages 25 MiB per-file limit."
 
       - name: Browser E2E Test (Chromium Wasm64)
         run: |
