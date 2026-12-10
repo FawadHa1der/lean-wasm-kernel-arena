@@ -1,40 +1,63 @@
 #!/usr/bin/env node
 /**
  * End-to-end Playwright Chromium verification of the built web/dist bundle.
- * Starts `vite preview`, verifies WebAssembly 3.0 Memory64 detection, executes
- * all 4 wasm64 checkers on `bugs/nat-rec-k-lie` and `init-prelude`, checks
- * CI parity badges, navigates all tabs, and fails on any uncaught console/page error.
+ * Serves web/dist with an in-process HTTP server (no orphaned child processes),
+ * verifies WebAssembly 3.0 Memory64 detection, executes all 4 wasm64 checkers on
+ * `bugs/nat-rec-k-lie` and `init-prelude`, checks CI parity badges, navigates
+ * all tabs, and fails on any uncaught console/page error.
  */
-import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PORT = 4173;
-const URL = `http://127.0.0.1:${PORT}/`;
+const DIST = path.join(ROOT, 'web', 'dist');
 
-async function waitForServer(url, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`Preview server at ${url} did not start within ${timeoutMs}ms`);
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.ndjson': 'application/x-ndjson; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const cleanPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(rootDir, rel);
+      if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, url: `http://127.0.0.1:${addr.port}/` });
+    });
+  });
 }
 
 async function main() {
-  const server = spawn('npm', ['--prefix', 'web', 'run', 'preview', '--', '--host', '127.0.0.1', '--port', String(PORT)], {
-    cwd: ROOT,
-    stdio: 'pipe',
-  });
+  if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+    throw new Error(`Built bundle not found at ${DIST}; run npm --prefix web run build first.`);
+  }
 
+  const { server, url } = await startStaticServer(DIST);
   const errors = [];
   let browser;
   try {
-    await waitForServer(URL);
+    console.log(`Serving ${DIST} at ${url}`);
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
@@ -43,7 +66,8 @@ async function main() {
       if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
     });
 
-    await page.goto(URL, { waitUntil: 'networkidle' });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#btn-run-selected:not([disabled])', { timeout: 30000 });
 
     // 1. Verify Memory64 + SIMD128 capability detection
     const bodyText = await page.textContent('body');
@@ -115,11 +139,14 @@ async function main() {
     console.log('\nE2E Chromium Wasm64 suite passed with 0 console/page errors.');
   } finally {
     if (browser) await browser.close();
-    server.kill('SIGTERM');
+    server.closeAllConnections?.();
+    server.close();
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

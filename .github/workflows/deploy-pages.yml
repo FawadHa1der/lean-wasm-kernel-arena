@@ -62,6 +62,7 @@ jobs:
           npm --prefix web run build
 
       - name: Browser E2E Test (Chromium Wasm64)
+        timeout-minutes: 8
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
