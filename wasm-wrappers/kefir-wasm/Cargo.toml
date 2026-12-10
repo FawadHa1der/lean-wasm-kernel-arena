@@ -1,0 +1,16 @@
+[package]
+name = "kefir-wasm-bridge"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kefir = { path = "../../third_party/kefir" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+panic = "abort"
+codegen-units = 1

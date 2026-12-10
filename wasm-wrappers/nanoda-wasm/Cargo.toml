@@ -1,0 +1,17 @@
+[package]
+name = "nanoda-wasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nanoda_lib = { path = "../../third_party/nanoda" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+panic = "abort"
+codegen-units = 1

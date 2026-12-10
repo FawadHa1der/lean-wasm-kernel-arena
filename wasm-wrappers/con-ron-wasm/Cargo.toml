@@ -1,0 +1,16 @@
+[package]
+name = "con-ron-wasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+con-ron-core = { path = "../../third_party/con-ron/crates/con-ron-core" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+panic = "abort"
+codegen-units = 1

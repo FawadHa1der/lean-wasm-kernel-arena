@@ -1,0 +1,18 @@
+# Dependencies & build artifacts
+node_modules/
+web/dist/
+wasm-wrappers/*/target/
+wasm-wrappers/*/Cargo.lock
+
+# Downloaded raw Arena archives and upstream checker clones
+data/
+third_party/
+
+# Generated public assets (re-created by scripts/sync-arena-data.py & scripts/build-wasm.sh)
+web/public/tests/
+web/public/wasm/
+web/public/arena-catalog.json
+
+# OS / editor noise
+.DS_Store
+*.log

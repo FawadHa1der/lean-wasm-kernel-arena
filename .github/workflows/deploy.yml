@@ -1,0 +1,69 @@
+name: Build & Deploy Wasm64 Arena
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Weekly sync against latest arena.lean-lang.org results
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Rust stable (wasm32) + nightly (wasm64 build-std)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Sync Arena metadata and 238 runnable tests
+        run: python3 scripts/sync-arena-data.py
+
+      - name: Clone Tier-1 checkers at pinned Arena revisions
+        run: python3 scripts/clone-checkers.py
+
+      - name: Build wasm64 + wasm32 checker binaries
+        run: ./scripts/build-wasm.sh
+
+      - name: Verify Wasm parity against Arena CI baselines
+        run: node scripts/verify-wasm64.mjs --arch=wasm32 --limit=30
+
+      - name: Build static web app
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
